@@ -429,6 +429,52 @@ a Simples Nacional ME/EPP that is `<totTrib><pTotTribSN>`, and it is the
 Make it configuration, not a constant — it moves with your revenue bracket —
 and have the config loader **refuse to start** on a value outside `(0, 100]`.
 
+### 6.7 When an invoice comes out wrong
+
+Sooner or later one will: a wrong alíquota, a wrong tomador, a description you
+regret, a client who asks for their CPF *after* the nota was issued. Decide the
+procedure before you need it, because you will need it under time pressure.
+
+**The system does not cancel and does not substitute.** That is deliberate.
+Cancellation and substitution are rare, judgment-heavy, deadline-bound
+operations on documents that already exist in the government's registry —
+exactly the kind of thing that must not happen automatically at 3 AM because a
+retry loop decided it should. Your emitter creates fiscal documents; nothing in
+it destroys or replaces them.
+
+So the correction happens **by hand, in the Emissor Nacional portal**, by you or
+your accountant. Which remedy applies, within what deadline, and for which
+kinds of error, is fiscal rule, not software — confirm it with your accountant
+rather than with your AI.
+
+**The part that is software, and the part that bites:** after you fix a
+document by hand, your database and reality have diverged, and the automation
+does not know. Three rules keep that from becoming a double declaration.
+
+1. **Reconcile the source row, not the invoice row.** Never hand-edit the
+   `invoices` table (§4.2's rule that only the emitter writes it still holds —
+   a hand-edited invoice row is a fiscal record you have quietly falsified).
+   Instead mark the **transaction or recharge event** that produced it, using
+   the same `excluded` mechanism the owner's self-use identity uses, and record
+   why and when. That is what stops the daemon from seeing the sale as
+   un-invoiced and emitting a second nota for it.
+2. **A cancelled invoice means the money is undeclared again.** Cancelling
+   without re-declaring is how a correction turns into evasion. Decide
+   explicitly, per case, whether the sale gets a new nota — and if it does,
+   emit it through the normal path, not by hand-inserting a row.
+3. **Check which série the portal uses before emitting anything by hand.** Your
+   daemon owns a número sequence per `(ambiente, série)`, and the DPS id is
+   built from série + número (§6.3). If a hand-made nota consumes a número the
+   daemon still believes is free, the next automatic emission collides — the
+   same class of failure that stopped produção dead in §6.3's war story. **The
+   safe default is a separate série for everything manual**, which also makes
+   your manual work trivially auditable later.
+
+Two habits worth adopting from the start: keep a plain-text log of every manual
+fiscal action (date, invoice number, what was wrong, what you did, which rows
+you marked), and make the first question on any correction *"is this money
+currently declared, once?"* — not *"how do I make the error disappear?"*
+
 ---
 
 ## 7. Identity: who gets named on an invoice

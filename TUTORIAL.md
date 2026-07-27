@@ -660,6 +660,44 @@ cliente reclamar.
 | Nenhuma nota há horas, com movimento na loja | Emissão travada | Veja os logs. Certificado vencido? Portal fora? |
 | Cliente diz que não acha a nota | Pode ser correto (nota sem tomador) ou o portal quebrado | Teste você mesmo pelo portal |
 | "Bad gateway" ao baixar PDF | O host do PDF é outro (§12.2) | Confira a verificação de saúde da DANFSe |
+| Nota emitida com dado errado | Conserto é manual, e o sistema não sabe | Veja "Quando uma nota sai errada", abaixo |
+
+## Quando uma nota sai errada
+
+Vai acontecer: alíquota errada, CPF errado, ou o cliente que pede o CPF na nota
+**depois** de ela já ter saído. Saiba disto antes de precisar, porque a hora de
+precisar é sempre ruim.
+
+**O sistema não cancela nem substitui nota.** De propósito. Isso é conserto de
+documento que já existe no registro do governo, tem prazo e exige decisão — não
+é coisa para um programa fazer sozinho às 3 da manhã porque achou que devia.
+
+Então o conserto é **manual, no portal Emissor Nacional**, feito por você ou
+pelo contador. Que remédio cabe e em que prazo é **pergunta para o contador**,
+não para a IA.
+
+### O passo que quase todo mundo esquece
+
+Depois de consertar à mão, **o sistema não sabe que você consertou.** Ele
+continua com a versão antiga na cabeça. Três regras:
+
+1. **Nunca edite a tabela de notas à mão** — nem você, nem a IA. Aquilo é
+   registro fiscal. Quem marca é a **linha da venda**: marque a transação (ou a
+   recarga) como excluída, do mesmo jeito que se marca o autoconsumo do dono, e
+   anote o motivo. É isso que impede o sistema de achar que aquela venda está
+   sem nota e emitir outra.
+2. **Cancelou uma nota? Aquele dinheiro voltou a estar sem declaração.**
+   Decida na hora se aquela venda ganha nota nova. Cancelar e esquecer
+   transforma uma correção em sonegação.
+3. **Antes de emitir qualquer nota à mão, veja qual série o portal usa.** Seu
+   sistema controla a numeração da série dele. Se uma nota manual consumir um
+   número que ele acha que está livre, a emissão automática trava na próxima
+   colisão — foi assim que a produção parou no segundo dia, na implantação de
+   referência. **Use uma série separada para tudo que for manual.**
+
+> 📒 **Mantenha um caderno.** Um arquivo de texto simples: data, número da nota,
+> o que estava errado, o que você fez, que linha marcou. Seis meses depois, na
+> primeira dúvida do contador, esse caderno vale mais que qualquer log.
 
 ## A regra de ouro do socorro
 

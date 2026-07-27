@@ -442,6 +442,56 @@ Faça disso configuração, não constante — muda com sua faixa de receita —
 faça o carregador de configuração **se recusar a iniciar** com valor fora de
 `(0, 100]`.
 
+### 6.7 Quando uma nota sai errada
+
+Mais cedo ou mais tarde uma vai sair: alíquota errada, tomador errado, uma
+descrição da qual você se arrepende, um cliente que pede o CPF *depois* de a
+nota ter sido emitida. Defina o procedimento antes de precisar dele, porque
+você vai precisar sob pressão.
+
+**O sistema não cancela e não substitui.** Isso é proposital. Cancelamento e
+substituição são operações raras, cheias de julgamento e com prazo, sobre
+documentos que já existem no registro do governo — exatamente o tipo de coisa
+que não pode acontecer automaticamente às 3 da manhã porque um laço de
+retentativa achou que devia. Seu emissor cria documentos fiscais; nada nele
+destrói ou substitui documento.
+
+Então a correção acontece **à mão, no portal Emissor Nacional**, por você ou
+pelo seu contador. Qual remédio se aplica, dentro de que prazo e para que tipos
+de erro, é regra fiscal, não software — confirme com seu contador, não com sua
+IA.
+
+**A parte que é software, e a que morde:** depois de você consertar um
+documento à mão, seu banco e a realidade divergiram, e a automação não sabe.
+Três regras impedem que isso vire dupla declaração.
+
+1. **Acerte a linha de origem, não a linha da nota.** Nunca edite a tabela
+   `invoices` à mão (a regra do §4.2, de que só o emissor escreve nela,
+   continua valendo — uma linha de nota editada à mão é um registro fiscal que
+   você falsificou em silêncio). Em vez disso, marque a **transação ou o evento
+   de recarga** que a gerou, usando o mesmo mecanismo de `excluded` que a
+   identidade de autoconsumo do dono usa, e registre por quê e quando. É isso
+   que impede o daemon de ver aquela venda como não faturada e emitir uma
+   segunda nota para ela.
+2. **Nota cancelada significa dinheiro não declarado de novo.** Cancelar sem
+   redeclarar é como uma correção vira sonegação. Decida explicitamente, caso a
+   caso, se aquela venda ganha nota nova — e, se ganhar, emita pelo caminho
+   normal, não inserindo linha à mão.
+3. **Confira que série o portal usa antes de emitir qualquer coisa à mão.** Seu
+   daemon é dono de uma sequência de números por `(ambiente, série)`, e o ID da
+   DPS é montado a partir de série + número (§6.3). Se uma nota feita à mão
+   consumir um número que o daemon ainda acredita estar livre, a próxima
+   emissão automática colide — a mesma classe de falha que travou a produção no
+   caso real do §6.3. **O padrão seguro é uma série separada para tudo que for
+   manual**, o que ainda deixa seu trabalho manual trivialmente auditável
+   depois.
+
+Dois hábitos que valem desde o começo: mantenha um registro em texto puro de
+toda ação fiscal manual (data, número da nota, o que estava errado, o que você
+fez, que linhas marcou), e faça da primeira pergunta de qualquer correção
+*"este dinheiro está declarado agora, uma vez?"* — não *"como faço o erro
+sumir?"*.
+
 ---
 
 ## 7. Identidade: quem é nomeado numa nota

@@ -171,6 +171,16 @@ Deliberate design choices worth copying:
   that nothing else explained.
 - **Degrade to anonymous, never to wrong.** Any uncertainty about identity
   resolves to *sem tomador informado*.
+- **Guard every phase of the loop on its own.** The six steps fail for
+  unrelated reasons — your portals, the gateway, your acquirer and the PDF host
+  are four separate outages — so each gets its own `try`/`except` and a failure
+  costs only its own phase. The obvious shape (one `try` around the cycle) puts
+  ingestion first and lets a slow portal cancel *emission and recovery*, which
+  have nothing to do with it. The reference implementation shipped it that way
+  and paid: on 2026-07-27 the portal's report endpoints went slow enough to
+  blow a 30 s HTTP timeout and **every cycle died on the first line for two
+  hours**, taking the recovery step of §6.2 down with it. **A portal you cannot
+  read must never stop you declaring sales you already read.**
 
 ---
 
@@ -452,7 +462,7 @@ document by hand, your database and reality have diverged, and the automation
 does not know. Three rules keep that from becoming a double declaration.
 
 1. **Reconcile the source row, not the invoice row.** Never hand-edit the
-   `invoices` table (§4.2's rule that only the emitter writes it still holds —
+   `invoices` table (§6.1's rule that only the emitter writes it still holds —
    a hand-edited invoice row is a fiscal record you have quietly falsified).
    Instead mark the **transaction or recharge event** that produced it, using
    the same `excluded` mechanism the owner's self-use identity uses, and record
@@ -887,6 +897,10 @@ suite should prove at minimum:
 - …and **does not retransmit** when the gateway says it was authorized — it
   adopts the returned chave instead.
 - A rejection is **not** auto-retried.
+- **A failing ingest still emits what is already in the ledger** — the phase
+  isolation of §3, and the one test that would have caught the 2026-07-27 bug.
+- A poll returning **zero rows still counts as a successful look** (§17.2), so
+  a quiet hour cannot be mistaken for a blind one.
 - A settlement row that settles an already-invoiced recharge event links
   instead of emitting.
 - An unbound document never becomes a tomador; a self-typed name never becomes
@@ -1165,11 +1179,31 @@ end
 
 ### 17.2 `status` must not be able to look clean while money is undeclared
 
-This is the lesson of §6.2 generalized. When you design the status output, ask
-of every failure state: *would this show up here?* An `unknown` invoice did
-not, because it had already been linked to its transaction and so dropped out
-of the "pending emission" count. Surface `unknown` explicitly, and treat a
-non-zero count as an alarm.
+When you design the status output, ask of every failure state: *would this show
+up here?* Two have already answered no, for the same underlying reason.
+
+**An `unknown` invoice did not show up**, because it was already linked to its
+transaction and so had dropped out of the "pending emission" count (§6.2).
+Surface `unknown` explicitly and treat a non-zero count as an alarm.
+
+**Nor did being blind.** On 2026-07-27 the reference deployment's ingestion
+failed for two hours and `status` still answered `pending_emission: 0` with a
+healthy PDF check — because *a sale nobody ingested is a sale nobody can call
+pending*. Every counter was truthful and the overall picture was a lie.
+
+The generalization is worth writing on the wall: **absence of data must never
+render as absence of problems.** So publish a liveness signal, not just
+counters:
+
+- Stamp a timestamp on every **successful poll** and report its age with a
+  `stale` flag. Persist it (a tiny operational key/value table) — a CLI run
+  from another process cannot see the daemon's memory.
+- **Stamp it on a poll that returned zero rows too.** If you only stamp when
+  new sales arrive, a quiet Tuesday morning and a dead portal look identical,
+  and you have built a monitor that cries wolf every night and stays silent
+  during the real outage.
+- Keep that table strictly operational: nothing fiscal stored in it, no
+  emission path reading it, so losing it can never change what is emitted.
 
 ### 17.3 The certificate expires in one year
 
@@ -1185,12 +1219,31 @@ half-installed certificate.
 
 ### 17.4 Noise that is not a problem
 
-Learn your own baseline. In the reference deployment these are all benign and
-recur daily: portal DNS/SSL/read timeouts (self-heal on the next cycle),
-tunnel edge reconnects and version nags, and single DANFSe 502s that succeed
-on retry. What is *never* benign: a rejected invoice, a non-zero `unknown`
-count, a reconciliation with discrepancies you have not read, and any gap in
-the audit's per-day invoice count.
+Learn your own baseline. In the reference deployment these recur daily and are
+benign: **isolated** portal DNS/SSL/read timeouts, tunnel edge reconnects and
+version nags, and single PDF-host 502s that succeed on retry.
+
+**But the difference between noise and outage is duration, not kind, and it is
+the same log line either way.** The 2026-07-27 incident looked exactly like the
+timeouts that had been harmless for two weeks — the only distinguishing feature
+was that they did not stop. Two consequences:
+
+- Judge portal errors by **how long since the last success**, never by whether
+  errors are present. That is precisely what the staleness signal in §17.2 is
+  for; without it you are reading a log and guessing.
+- **Exponential backoff hides the escalation.** As failures accumulate, retries
+  space out — in the reference implementation up to a 10-minute cap — so a
+  worsening outage produces *fewer* log lines per hour, not more. Do not read
+  a quietening log as a recovering system.
+
+A practical knob before you conclude the upstream is down: your HTTP timeout.
+30 s was marginal against a degraded portal; raising it restored ingestion
+immediately. Make it configuration, and put it in the config the box keeps
+across deploys (§15) so the fix is an edit and a restart.
+
+What is *never* benign: a rejected invoice, a non-zero `unknown` count, a stale
+ingest signal, a reconciliation with discrepancies you have not read, and any
+gap in the audit's per-day invoice count.
 
 ---
 

@@ -615,11 +615,23 @@ Todo dia, cinco minutos:
 
 | Item | Valor certo |
 |---|---|
+| `ingest.stale` | `false` — **veja abaixo, é o mais traiçoeiro** |
 | `pending_emission` | 0 |
 | `unknown` | 0 — **qualquer número aqui é alarme** |
 | `rejected` | 0 |
 | Pendências na auditoria | nenhuma |
 | Saúde da DANFSe | ok |
+
+> ⚠️ **Por que `ingest.stale` vem primeiro.** Ele responde "há quanto tempo eu
+> consigo *enxergar* as vendas?". Os outros só respondem "está tudo certo com o
+> que eu enxerguei" — e se você parou de enxergar, todos ficam verdes.
+>
+> Aconteceu na implantação de referência: o portal ficou lento, o sistema ficou
+> duas horas sem conseguir ler venda nenhuma, e o `status` mostrava
+> `pending_emission: 0` o tempo todo. **Estava tecnicamente correto e
+> completamente enganoso** — venda que ninguém leu não tem como aparecer como
+> pendente. Naquele dia não houve venda na janela cega, então não se perdeu
+> nada. Foi sorte.
 
 **Uma vez por semana**, faça o que seu cliente faria: entre no portal, digite
 um documento, baixe o PDF. A auditoria prova que o dinheiro foi declarado; ela
@@ -633,7 +645,7 @@ cliente reclamar.
 
 | Quando | O quê |
 |---|---|
-| **Todo dia** (5 min) | `status` e `audit --days 3`. Tudo zerado? |
+| **Todo dia** (5 min) | `status` e `audit --days 3`. `ingest.stale` é `false`? O resto zerado? |
 | **Toda semana** | Baixar um PDF pelo portal, como cliente. Ler as divergências da conciliação |
 | **Todo mês** | Conferir se sua alíquota do Simples ainda é a mesma faixa. Confirmar que o backup está rodando |
 | **A cada 3 meses** | Ensaiar a recuperação de desastre (§18 de REPLICACAO.md) — ela roda em modo ensaio e não emite nada |
@@ -645,10 +657,24 @@ cliente reclamar.
 
 ## Ruído normal (não é problema)
 
-- Timeouts de DNS/SSL nos portais → se resolvem no ciclo seguinte
+- Timeouts **isolados** de DNS/SSL nos portais → se resolvem no ciclo seguinte
 - Reconexões e avisos de versão do túnel → normais
 - Um 502 isolado no PDF da DANFSe que funciona na segunda tentativa → o
   servidor do governo oscila
+
+> ⚠️ **A pegadinha: ruído e pane produzem a MESMA linha de log.** A diferença
+> é só quanto tempo dura. Aqueles timeouts de portal foram inofensivos por duas
+> semanas; num dia eles simplesmente não pararam mais, e o sistema ficou duas
+> horas cego.
+>
+> Por isso não julgue pelo erro aparecer — julgue por **`ingest.stale`**, que
+> responde há quanto tempo foi a última leitura bem-sucedida. É a única
+> pergunta que separa "está oscilando" de "parei de enxergar".
+>
+> E cuidado com uma armadilha: quando as falhas se acumulam, o sistema espera
+> cada vez mais entre as tentativas (até 10 minutos). Então **uma pane que
+> piora gera menos mensagens de erro por hora, não mais.** Log que vai
+> silenciando não é sinal de melhora.
 
 ## Problema de verdade
 
@@ -661,6 +687,42 @@ cliente reclamar.
 | Cliente diz que não acha a nota | Pode ser correto (nota sem tomador) ou o portal quebrado | Teste você mesmo pelo portal |
 | "Bad gateway" ao baixar PDF | O host do PDF é outro (§12.2) | Confira a verificação de saúde da DANFSe |
 | Nota emitida com dado errado | Conserto é manual, e o sistema não sabe | Veja "Quando uma nota sai errada", abaixo |
+| `ingest.stale: true` | **Você parou de enxergar as vendas** | Veja "Quando o portal fica lento", abaixo. Não é o mesmo que "não teve venda" |
+| Tudo verde, mas nenhuma venda há horas num horário movimentado | Provavelmente o mesmo de cima | Confira `ingest.stale` antes de comemorar |
+
+## Quando o portal fica lento (e você fica cego)
+
+Sintoma: `ingest.stale: true`, ou erros de timeout que não param. O portal do
+VendPago não caiu — ficou **lento**, e as consultas passaram a estourar o
+tempo limite.
+
+**Isso não perde dinheiro na hora.** O sistema reconsulta os dois últimos dias
+quando voltar, e a deduplicação faz o replay ser inofensivo. As vendas entram
+atrasadas e são faturadas.
+
+**Mas tem um prazo: a meia-noite.** O relatório de recargas do totem só mostra
+o dia de hoje. Se você cruzar 00:00 ainda cego, o feed de recargas daquele dia
+some — sobra a conciliação com a adquirente no dia seguinte para pegar o
+dinheiro. Ou seja: cego às 14h é chato; cego às 23h é urgente.
+
+O que fazer, nesta ordem:
+
+1. **Veja se é o portal ou a sua rede.** Um teste simples de conexão com o
+   portal responde isso em segundos. Se a sua rede está boa e o portal
+   responde devagar, é do lado deles.
+2. **Aumente o tempo limite.** Existe uma configuração de timeout HTTP no
+   `.env` da caixa. O padrão de 30 segundos é apertado para um portal
+   degradado; subir para 90 resolveu na implantação de referência, na hora. É
+   editar e reiniciar — não precisa de deploy.
+3. **Reinicie o serviço.** Zera a espera acumulada entre tentativas, que a essa
+   altura já pode estar em 10 minutos.
+4. **Se não voltar até a noite**, avise que as recargas daquele dia vão depender
+   da conciliação, e confira a auditoria no dia seguinte com atenção redobrada.
+5. **Se durar mais de um dia**, reclame com o VendPago. Cinco segundos para
+   responder uma página não é normal.
+
+> 💡 O que **não** adianta: reinstalar, redeployar, mexer no código. Se o
+> problema é do lado deles, o único botão que é seu é o tempo limite.
 
 ## Quando uma nota sai errada
 

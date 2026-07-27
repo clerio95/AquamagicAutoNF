@@ -172,6 +172,17 @@ Escolhas de projeto que valem copiar:
 - **A conciliação é auditora, não emissora.** Ela confirma que cada centavo
   liquidado corresponde a exatamente uma nota, e só emite para dinheiro que
   nada mais explicou.
+- **Proteja cada fase do laço separadamente.** As seis etapas falham por
+  motivos independentes — seus portais, o gateway, sua adquirente e o host do
+  PDF são quatro panes diferentes — então cada uma ganha seu próprio
+  `try`/`except` e uma falha custa apenas a própria fase. O formato óbvio (um
+  `try` em volta do ciclo) põe a ingestão em primeiro lugar e deixa um portal
+  lento cancelar *emissão e recuperação*, que não têm nada a ver com ele. A
+  implementação de referência subiu assim e pagou: em 27/07/2026 os endpoints
+  de relatório do portal ficaram lentos a ponto de estourar um timeout HTTP de
+  30 s e **todo ciclo morreu na primeira linha por duas horas**, levando junto
+  a etapa de recuperação do §6.2. **Um portal que você não consegue ler nunca
+  pode impedir que você declare vendas que já leu.**
 - **Degradar para anônimo, nunca para errado.** Qualquer incerteza sobre
   identidade resolve para *sem tomador informado*.
 
@@ -466,7 +477,7 @@ documento à mão, seu banco e a realidade divergiram, e a automação não sabe
 Três regras impedem que isso vire dupla declaração.
 
 1. **Acerte a linha de origem, não a linha da nota.** Nunca edite a tabela
-   `invoices` à mão (a regra do §4.2, de que só o emissor escreve nela,
+   `invoices` à mão (a regra do §6.1, de que só o emissor escreve nela,
    continua valendo — uma linha de nota editada à mão é um registro fiscal que
    você falsificou em silêncio). Em vez disso, marque a **transação ou o evento
    de recarga** que a gerou, usando o mesmo mecanismo de `excluded` que a
@@ -920,6 +931,11 @@ Concretamente, a suíte deve provar, no mínimo:
 - …e **não retransmite** quando o gateway diz que foi autorizada — adota a
   chave devolvida.
 - Uma rejeição **não** é reprocessada automaticamente.
+- **Uma ingestão que falha ainda emite o que já está no livro** — o isolamento
+  de fases do §3, e o teste que teria pegado o bug de 27/07/2026.
+- Uma consulta que volta com **zero linhas ainda conta como olhada
+  bem-sucedida** (§17.2), para que uma hora parada não seja confundida com uma
+  hora cega.
 - Uma linha de liquidação que liquida uma recarga já faturada vincula em vez
   de emitir.
 - Um documento não vinculado nunca vira tomador; um nome digitado pelo cliente
@@ -1206,11 +1222,33 @@ end
 
 ### 17.2 O `status` não pode parecer limpo com dinheiro não declarado
 
-Esta é a lição do §6.2 generalizada. Ao desenhar a saída do status, pergunte de
-cada estado de falha: *isso apareceria aqui?* Uma nota `unknown` não aparecia,
-porque já estava vinculada à sua transação e portanto tinha saído da contagem
-de "emissão pendente". Exponha `unknown` explicitamente, e trate contagem
-diferente de zero como alarme.
+Ao desenhar a saída do status, pergunte de cada estado de falha: *isso
+apareceria aqui?* Dois já responderam que não, pelo mesmo motivo de fundo.
+
+**Uma nota `unknown` não aparecia**, porque já estava vinculada à sua transação
+e portanto tinha saído da contagem de "emissão pendente" (§6.2). Exponha
+`unknown` explicitamente e trate contagem diferente de zero como alarme.
+
+**Estar cego também não aparecia.** Em 27/07/2026 a ingestão da implantação de
+referência falhou por duas horas e o `status` continuou respondendo
+`pending_emission: 0` com a verificação de PDF saudável — porque *uma venda que
+ninguém ingeriu é uma venda que ninguém consegue chamar de pendente*. Cada
+contador estava correto e o quadro geral era mentira.
+
+A generalização merece ficar na parede: **ausência de dado nunca pode ser
+renderizada como ausência de problema.** Então publique um sinal de vida, não
+só contadores:
+
+- Carimbe um horário a cada **consulta bem-sucedida** e informe a idade dele
+  com um flag `stale`. Persista (uma tabelinha operacional de chave/valor) — um
+  comando rodando em outro processo não enxerga a memória do daemon.
+- **Carimbe também numa consulta que voltou com zero linhas.** Se você só
+  carimbar quando chegam vendas novas, uma terça-feira parada e um portal morto
+  ficam idênticos, e você construiu um monitor que grita todas as noites e fica
+  mudo na pane de verdade.
+- Mantenha essa tabela estritamente operacional: nada fiscal guardado nela,
+  nenhum caminho de emissão lendo dela, para que perdê-la jamais mude o que é
+  emitido.
 
 ### 17.3 O certificado vence em um ano
 
@@ -1226,13 +1264,33 @@ Fazer isso à mão sob pressão é como se termina com um certificado pela metad
 
 ### 17.4 Ruído que não é problema
 
-Aprenda sua linha de base. Na implantação de referência estes são todos
-inofensivos e se repetem diariamente: timeouts de DNS/SSL/leitura dos portais
-(se resolvem no ciclo seguinte), reconexões de borda e avisos de versão do
-túnel, e 502s isolados da DANFSe que funcionam na segunda tentativa. O que
-**nunca** é inofensivo: uma nota rejeitada, contagem de `unknown` diferente de
-zero, uma conciliação com divergências que você não leu, e qualquer buraco na
-contagem de notas por dia da auditoria.
+Aprenda sua linha de base. Na implantação de referência estes se repetem
+diariamente e são inofensivos: timeouts **isolados** de DNS/SSL/leitura dos
+portais, reconexões de borda e avisos de versão do túnel, e 502s isolados do
+host do PDF que funcionam na segunda tentativa.
+
+**Mas a diferença entre ruído e pane é a duração, não o tipo — e a linha de log
+é a mesma nos dois casos.** O incidente de 27/07/2026 era idêntico aos timeouts
+que vinham sendo inofensivos por duas semanas; a única característica distintiva
+é que eles não pararam. Duas consequências:
+
+- Julgue erro de portal por **quanto tempo faz desde o último sucesso**, nunca
+  por haver erro. É exatamente para isso que serve o sinal de obsolescência do
+  §17.2; sem ele você está lendo log e adivinhando.
+- **O backoff exponencial esconde a escalada.** Conforme as falhas se acumulam,
+  as tentativas se espaçam — na implementação de referência até um teto de 10
+  minutos — então uma pane que piora produz *menos* linhas de log por hora, não
+  mais. Não leia um log que silencia como sistema se recuperando.
+
+Um botão prático antes de concluir que o lado de lá caiu: o seu timeout HTTP.
+30 s era marginal contra um portal degradado; aumentá-lo restaurou a ingestão
+na hora. Faça dele configuração, e ponha no arquivo que a caixa preserva entre
+deploys (§15), para que a correção seja uma edição e um restart.
+
+O que **nunca** é inofensivo: uma nota rejeitada, contagem de `unknown`
+diferente de zero, um sinal de ingestão obsoleto, uma conciliação com
+divergências que você não leu, e qualquer buraco na contagem de notas por dia
+da auditoria.
 
 ---
 

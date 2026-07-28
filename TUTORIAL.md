@@ -524,8 +524,17 @@ Aponte o túnel Cloudflare para `nfse.` e `api.` do seu domínio. **Use
 implantação de referência bloqueava, e o túnel morria a cada poucas horas de
 forma intermitente, que é o pior jeito de falhar).
 
-**Portão:** um dia inteiro concilia com zero divergências, e você viu um CSV de
-Pix chegar sozinho pelo webhook.
+> ⚠️ Antes de deixar a conciliação emitir qualquer nota sozinha, exija a prova
+> do §9.1b: para **cada** meio de pagamento que suas máquinas aceitam, uma
+> venda real localizada nos dois lados — no arquivo da adquirente e no
+> relatório do portal — pelo **mesmo identificador**. Sem essa prova, o que
+> não casa vira "recarga" e é faturado de novo. Foi assim que a implantação de
+> referência duplicou duas semanas de notas de Pix.
+
+**Portão:** um dia inteiro concilia com zero divergências, você viu um CSV de
+Pix chegar sozinho pelo webhook, e — o portão que importa — **o número de notas
+do dia bate com o número de vendas do dia, meio de pagamento por meio de
+pagamento**.
 
 ## Passo 19 — O portal do cliente
 
@@ -761,6 +770,50 @@ continua com a versão antiga na cabeça. Três regras:
 > o que estava errado, o que você fez, que linha marcou. Seis meses depois, na
 > primeira dúvida do contador, esse caderno vale mais que qualquer log.
 
+### O caso especial: a nota duplicada
+
+Nota errada você percebe. Nota **duplicada** você não percebe — ela está
+certinha: valor certo, dia certo, serviço certo. Só existe duas vezes.
+
+Na implantação de referência, toda lavagem paga por Pix saiu duas vezes
+durante **duas semanas**: uma na hora da venda e outra às 05:00 do dia
+seguinte, quando o arquivo da adquirente chegava e o sistema achava que aquele
+dinheiro era uma recarga de carteira que ninguém tinha reportado. Ninguém
+reclamou, porque nota duplicada não incomoda cliente nenhum — só o seu imposto.
+Foram 80 notas antes de alguém olhar.
+
+**O hábito de 30 segundos que pega isso.** Uma vez por semana, compare duas
+contagens do mesmo dia:
+
+> Quantas vendas eu tive ontem, e quantas notas foram emitidas para ontem?
+> Mostre os dois números separados por meio de pagamento.
+
+Se saíram mais notas do que vendas, alguma coisa está faturando duas vezes.
+**Isso não pode virar rotina da IA e ponto final** — o número tem que passar
+pelos seus olhos, porque o dia em que ele ficar errado é justamente o dia em
+que o programa vai achar que está tudo bem.
+
+Sinais de alerta que valem uma pergunta na hora:
+
+- **Um lote de notas sempre no mesmo horário**, em geral de madrugada, logo
+  depois da conciliação (que é quando o dinheiro "não identificado" vira nota).
+- **O relatório diário vira "precisa de atenção" e você não lê.** Ele é o
+  aviso; se ninguém abre, ele não existe.
+- **Um meio de pagamento novo** (Pix, uma bandeira nova, um totem novo) que
+  entrou em operação nas últimas semanas. É exatamente aí que o casamento entre
+  a venda e a liquidação costuma quebrar em silêncio.
+
+Achou duplicata? Não deixe a IA cancelar nada. Peça a **lista** primeiro:
+
+> Sem emitir e sem cancelar nada: liste as notas que faturam o mesmo dinheiro
+> duas vezes. Para cada uma, a nota legítima, a duplicada, a chave de acesso e
+> a venda que deu origem. Quero conferir antes de qualquer conserto.
+
+Com a lista na mão, o conserto é o mesmo de qualquer nota errada: manual, no
+Emissor Nacional, e o prazo é pergunta para o contador. E **não tente
+compensar deixando de emitir notas depois** — trocar declaração a mais por
+omissão de nota em venda real é trocar um erro por uma infração.
+
 ## A regra de ouro do socorro
 
 Quando algo der errado, **não deixe a IA "consertar rápido" um caminho de
@@ -884,6 +937,8 @@ SEMANA 3 — Homologação
 SEMANA 4 — Conciliação, portal, caixa
   [ ] Um dia concilia com zero divergências
   [ ] CSV de Pix chegou sozinho pelo webhook
+  [ ] Cada meio de pagamento casa venda × liquidação pelo mesmo id (§9.1b)
+  [ ] Nº de notas do dia = nº de vendas do dia, por meio de pagamento
   [ ] Portal consulta e baixa PDF
   [ ] Rodando na caixa, em homologação, papéis conferidos
   [ ] Ruído normal do ambiente aprendido
@@ -897,6 +952,7 @@ VIRADA
 
 PERMANENTE
   [ ] Rotina diária de 5 minutos
+  [ ] Conferência semanal: notas do dia × vendas do dia (pega duplicata)
   [ ] Teste semanal do portal, como cliente
   [ ] Renovação do certificado na agenda com 30 dias
 ```

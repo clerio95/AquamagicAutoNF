@@ -692,10 +692,52 @@ uma lista de linhas de liquidação com:
 | valor em centavos | **sim** | casamento, totais |
 | data de referência | **sim** | de qual dia é a conciliação |
 | NSU / código de autorização | para cartão | casar com as lavagens do portal |
+| **uma chave que o PORTAL DO OPERADOR também informe** | **sim, para cada meio de pagamento** | separar lavagem de recarga (§9.1b) |
 | nome/documento do pagador | só Pix, se houver | *observação* de identidade apenas (§7.2) |
 | horário de captura | bom ter | |
 
 Nada mais no sistema toca a adquirente.
+
+### 9.1b A chave de dedup e a chave de casamento não são a mesma chave
+
+> **Esta custou duas semanas de notas duplicadas. Leia duas vezes.**
+
+Uma linha de liquidação precisa de **dois** identificadores, e normalmente
+eles são campos diferentes:
+>
+> - a **chave de dedup**, que só precisa ser única e estável *dentro dos dados
+>   da própria adquirente* (para Pix, a e2e id é a escolha natural);
+> - a **chave de casamento**, que precisa ser um valor que o **portal do
+>   operador também informe na mesma venda**. A única função dela é responder
+>   "esta linha é uma lavagem que o portal já me contou, ou é dinheiro novo?"
+
+Para cartão as duas coincidem com frequência suficiente para você nunca
+perceber. Para Pix, não. No exemplo trabalhado, a e2e id do arquivo Pix
+(`E1823…`) **não aparece em lugar nenhum** do portal do operador, enquanto o
+id de transação da própria adquirente (`A3086…`, *outra coluna do mesmo CSV*)
+é idêntico ao campo que o portal chama de `autorizacao`. Pegue a coluna errada
+e toda lavagem paga por Pix vira uma linha que não casa com nada.
+
+**Prove o mapeamento com dado real antes de confiar nele.** Para cada meio de
+pagamento que suas máquinas aceitam, pegue uma venda real e ache o mesmo
+identificador dos dois lados — arquivo da adquirente e relatório do portal. Se
+não achar nenhum, não coloque no ar a nota de contingência para aquele meio de
+pagamento; deixe essas linhas para um humano. Escreva o mapeamento no seu
+documento de contrato, porque ele é invisível no código: parece um nome de
+coluna qualquer.
+
+Duas armadilhas em volta disso:
+
+- **Casamento aproximado de cabeçalho vai te trair.** Esses CSVs têm colunas
+  chamadas `id`, `pix_transaction__e2e_id`, `transaction_id`. Um teste frouxo
+  de "o cabeçalho contém `id`" escolhe a errada em silêncio — e continua
+  escolhendo depois de uma mudança de cabeçalho, então nada nunca dá erro.
+  Case o nome da coluna **exatamente**, e teste que um arquivo *sem* aquela
+  coluna produz chave vazia, e não uma chave errada de aparência plausível.
+- **Um meio de pagamento pode chegar pelos dois caminhos.** Uma lavagem paga
+  por Pix e uma recarga de carteira paga por Pix caem no mesmo arquivo,
+  idênticas a não ser pela chave. "Pix quer dizer recarga" é uma suposição
+  errada que se lê como óbvia.
 
 ### 9.1 Especificidades da Stone
 
@@ -733,6 +775,37 @@ das 04:00 de Brasília), para ontem, exatamente uma vez por data:
 **Nada na conciliação é corrigido automaticamente.** Divergências ficam
 registradas em JSON para um humano ler. Um relatório diário que conserta as
 coisas em silêncio é um relatório diário que ninguém lê.
+
+#### O passo 3 é a linha de código mais perigosa do sistema
+
+"Tudo o que não casou é recarga" é uma **suposição sobre a qualidade do passo
+2**. Quando o passo 2 para de casar um meio de pagamento inteiro em silêncio,
+o passo 3 não falha — ele alegremente fatura dinheiro que já estava faturado,
+uma vez por dia, para sempre. É a falha descrita em §9.1b, e ela rodou duas
+semanas antes de alguém notar.
+
+Duas coisas tornam isso sobrevivível:
+
+- **O fallback por mesmo valor não vai te salvar.** Se todas as suas vendas
+  têm o mesmo preço, "casar por valor quando existe exatamente um candidato"
+  nunca dispara, porque os candidatos nunca são únicos. Não conte com ele como
+  rede de segurança; ele é só uma conveniência para o valor esquisito raro.
+- **Coloque um alarme para quando o passo 3 disparar em cima de algo
+  suspeito.** Antes de faturar uma linha de contingência, verifique se ela cai
+  sobre o valor de uma lavagem **já faturada** com poucos minutos de
+  diferença. Se cair, registre na lista de divergências e force o status da
+  rodada para "precisa de atenção".
+
+Faça o alarme **avisar, nunca suprimir.** É tentador simplesmente pular a
+emissão — resista. A checagem é heurística, e uma recarga verdadeira pulada
+por engano sub-declara receita real, o que é pior do que uma duplicata
+sinalizada que você pode cancelar. Sinalize e deixe o humano decidir.
+
+E garanta que o aviso chegue ao humano: se parte da sua conciliação termina de
+forma **assíncrona** (um arquivo entregue por webhook que chega depois de a
+rodada da manhã já ter fechado e escrito seu "ok"), os achados dela precisam
+ser devolvidos ao relatório daquele dia. Senão o alarme dispara dentro de um
+log que ninguém lê — que foi exatamente como duas semanas se passaram.
 
 ---
 
@@ -938,6 +1011,14 @@ Concretamente, a suíte deve provar, no mínimo:
   hora cega.
 - Uma linha de liquidação que liquida uma recarga já faturada vincula em vez
   de emitir.
+- **Uma lavagem já faturada em tempo real não gera segunda nota quando a linha
+  de liquidação dela é conciliada — um teste para cada meio de pagamento que
+  suas máquinas aceitam** (§9.1b). Verifique também a *classificação*, não só
+  a contagem de notas: uma linha que hoje não emite porque outra guarda a
+  pegou vai começar a emitir no dia em que aquela guarda mudar.
+- O parser da adquirente coloca o id **casável com o portal** no campo de
+  casamento, e um arquivo sem aquela coluna produz chave vazia em vez de uma
+  chave errada de aparência plausível.
 - Um documento não vinculado nunca vira tomador; um nome digitado pelo cliente
   nunca vira `xNome`.
 - Um CNPJ nunca cai num campo de CPF.
@@ -1474,4 +1555,7 @@ Se você não ler mais nada:
 7. A data de virada é permanente: nunca fature automaticamente nada anterior.
 8. Teste o caso "NÃO pode emitir". É o teste que te salva.
 9. A conciliação reporta; ela não conserta.
-10. Escreva o contrato, e atualize-o no mesmo commit do código.
+10. "O que não casou é dinheiro novo" só vale enquanto o casamento funciona.
+    Case por uma chave que os **dois** lados informam, e prove isso com venda
+    real, um meio de pagamento por vez.
+11. Escreva o contrato, e atualize-o no mesmo commit do código.

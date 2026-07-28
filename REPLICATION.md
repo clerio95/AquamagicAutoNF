@@ -665,10 +665,50 @@ settlement rows with:
 | amount in cents | **yes** | matching, totals |
 | reference date | **yes** | which day's recon |
 | NSU / authorization code | for cards | matching against portal washes |
+| **a key the OPERATOR PORTAL also reports** | **yes, for every payment type** | telling a wash apart from a top-up (§9.1b) |
 | payer name / document | Pix only, if offered | identity *observation* only (§7.2) |
 | capture timestamp | nice | |
 
 Nothing else in the system touches the acquirer.
+
+### 9.1b The dedup key and the matching key are not the same key
+
+> **This one cost two weeks of duplicated invoices. Read it twice.**
+
+A settlement row needs **two** identifiers, and they are usually different
+fields:
+>
+> - the **dedup key**, which only has to be unique and stable *within the
+>   acquirer's own data* (for Pix, the e2e id is the natural choice);
+> - the **matching key**, which must be a value the **operator portal also
+>   reports on the same sale**. Its only job is to answer "is this row a wash
+>   the portal already told me about, or new money?"
+
+For cards these coincide often enough that you may never notice. For Pix they
+do not. In the worked example the Pix file's e2e id (`E1823…`) appears
+**nowhere** in the operator portal, while the acquirer's own transaction id
+(`A3086…`, a *different column in the same CSV*) is byte-identical to the
+field the portal calls `autorizacao`. Take the wrong column and every Pix wash
+becomes unmatchable.
+
+**Prove the mapping with real data before you trust it.** For each payment
+type your machines accept, take one real sale and find the same identifier on
+both sides — acquirer file and portal report. If you cannot find one, do not
+ship the reconciliation fallback for that payment type; leave those rows for a
+human. Write the mapping down in your contract document, because it is
+invisible in the code: it looks like an ordinary column name.
+
+Two traps around this:
+
+- **Fuzzy header matching will betray you.** These CSVs have columns named
+  `id`, `pix_transaction__e2e_id`, `transaction_id`. A loose "does the header
+  contain `id`" match silently picks the wrong one — and it will keep matching
+  after a header change, so nothing ever errors. Match the column name
+  **exactly**, and unit-test that a file *without* that column yields an empty
+  key rather than a plausible-looking wrong one.
+- **A payment type can arrive on both paths.** A wash paid by Pix and a wallet
+  top-up paid by Pix land in the same file, looking identical apart from the
+  key. "Pix means top-up" is a wrong assumption that reads as an obvious one.
 
 ### 9.1 Stone specifics
 
@@ -705,6 +745,36 @@ yesterday, exactly once per date:
 **Nothing in the reconciliation is ever auto-fixed.** Discrepancies are
 recorded as JSON for a human to read. A daily report that quietly repairs
 things is a daily report nobody reads.
+
+#### Step 3 is the most dangerous line of code in the system
+
+"Everything unmatched is a recharge" is an **assumption about the quality of
+step 2**. When step 2 silently stops matching a whole payment type, step 3
+does not fail — it cheerfully invoices money that was already invoiced, once
+per day, forever. That is the failure mode described in §9.1b, and it ran for
+two weeks before anyone noticed.
+
+Two things make it survivable:
+
+- **A same-amount fallback will not save you.** If all your sales are the same
+  price, "match by amount when exactly one candidate exists" never fires,
+  because candidates are never unique. Do not count it as a safety net; it is
+  only a convenience for the rare odd amount.
+- **Add a tripwire that speaks up when step 3 fires on something suspicious.**
+  Before invoicing a fallback row, check whether it lands on the amount of an
+  *already-invoiced* wash within a few minutes. If it does, record it in the
+  discrepancy list and force the run's status to "needs attention".
+
+Make the tripwire **report, never suppress.** It is tempting to just skip the
+emission — resist that. The check is a heuristic, and a wrongly skipped
+top-up under-declares real revenue, which is a worse problem than a flagged
+duplicate you can cancel. Flag it and let the human decide.
+
+And make sure the flag reaches the human: if part of your reconciliation
+completes **asynchronously** (a webhook-delivered file arriving after the
+morning run has already closed and written its "ok"), its findings must be
+pushed back into that day's report. Otherwise the tripwire fires into a log
+nobody reads — which is exactly how two weeks went by.
 
 ---
 
@@ -903,6 +973,14 @@ suite should prove at minimum:
   a quiet hour cannot be mistaken for a blind one.
 - A settlement row that settles an already-invoiced recharge event links
   instead of emitting.
+- **A wash already invoiced in real time produces no second invoice when its
+  settlement row is reconciled — for every payment type your machines
+  accept, one test each** (§9.1b). Assert on the *classification* too, not
+  only the invoice count: a row that emits nothing today because some other
+  guard caught it will start emitting the day that guard moves.
+- The acquirer parser puts the **portal-matchable** id in the matching field,
+  and a file missing that column yields an empty key rather than a
+  wrong-but-plausible one.
 - An unbound document never becomes a tomador; a self-typed name never becomes
   `xNome`.
 - A CNPJ never lands in a CPF field.
@@ -1420,4 +1498,7 @@ If you read nothing else:
 7. The cutover date is permanent: never auto-invoice anything before it.
 8. Test the "must NOT emit" case. That is the test that saves you.
 9. Reconciliation reports; it does not repair.
-10. Write the contract down, and update it in the same commit as the code.
+10. "Unmatched means new money" holds only while matching works. Match on a key
+    **both** sides report, and prove it with a real sale, one payment type at a
+    time.
+11. Write the contract down, and update it in the same commit as the code.
